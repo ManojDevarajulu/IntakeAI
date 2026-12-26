@@ -1,8 +1,8 @@
 # Intake AI — Referral Validation & Clinician Review Workbench
 
-**Clinical Referral Extraction · Deterministic NPI/ICD-10 Checks · Review Queue · HL7 FHIR R4 Export · FastAPI + React**
+**Clinical Referral Extraction · Deterministic NPI/ICD-10 Checks · X12 270/271 & 837P EDI Validator · SMART on FHIR OAuth2 · HL7 FHIR R4 Export**
 
-Intake AI extracts structured fields from scanned medical referrals and faxes (PDF or image), validates identifiers with deterministic clinical rules before anything reaches an EHR, routes doubtful records to a human reviewer, and exports approved referrals as HL7 FHIR R4 transaction bundles.
+Intake AI extracts structured fields from scanned medical referrals and faxes (PDF or image), validates identifiers and clearinghouse claims deterministically (`NPI`, `ICD-10-CM`, `X12 270/271` eligibility & `837P` claims, `SMART on FHIR` OAuth2/PKCE), routes doubtful records to a human reviewer, and exports approved referrals as HL7 FHIR R4 bundles or X12 5010 transactions.
 
 > [!NOTE]
 > Benchmarks below run on synthetic clinical cohorts and pre-rendered fax images with no real PHI. Using this project does not confer HIPAA compliance.
@@ -19,7 +19,10 @@ Intake AI extracts structured fields from scanned medical referrals and faxes (P
    - **ICD-10-CM syntax & active registry checks.**
    - **Chronology:** Enforces `DOB < Referral Date <= Service Date`.
 3. **Route (`src/calibrated_router.py`):** Records with valid invariants and high confidence auto-clear; invariant failures or noisy extractions go to the review queue with bounding-box highlights so a reviewer can correct fields before export.
-4. **Export (`src/fhir_exporter.py`):** Builds an HL7 FHIR R4 bundle (`Patient`, `Practitioner`, `Coverage`, `Condition`, `ServiceRequest`).
+4. **Export & Claims/Eligibility Validation (`src/fhir_exporter.py`, `src/x12_validator.py`, `src/smart_fhir.py`):**
+   - **HL7 FHIR R4:** Builds transaction bundles (`Patient`, `Practitioner`, `Coverage`, `Condition`, `ServiceRequest`).
+   - **HIPAA X12 5010 EDI (`270/271` & `837P`):** Validates `ISA/GS/ST/SE/GE/IEA` control numbers and segment counts, `NM1` NPI Luhn digits, `HI` ICD-10-CM codes, exact `Decimal` claim-to-line totals (`CLM02 == sum(SV102)`), diagnosis pointer bounds (`SV107`), `EB`/`AAA` eligibility segments, and `DMG`/`DTP*472` chronology; exports any referral to compliant `270` or `837P`.
+   - **SMART on FHIR OAuth2:** Exposes `/.well-known/smart-configuration` and validates HTTPS endpoints, PKCE `S256`, and SMART scopes.
 
 ---
 
@@ -70,6 +73,7 @@ python tests/test_schema_integrity.py
 python tests/test_synth_generator.py
 python tests/test_phase3_pipeline.py
 python tests/test_web_service.py
+python tests/test_x12_and_smart.py
 ```
 
 Main endpoints (`web/server.py`):
@@ -78,6 +82,9 @@ Main endpoints (`web/server.py`):
 - `PUT /api/referrals/{id}/field` — edit an extracted field and re-run validation
 - `POST /api/review/approve` — approve reviewed referral
 - `GET /api/referrals/{id}/fhir` — export HL7 FHIR R4 bundle
+- `GET /api/referrals/{id}/x12?tx=837` (or `270`) — export & validate HIPAA X12 837P claim or 270 eligibility check
+- `POST /api/x12/validate` — deterministically validate any X12 270, 271, or 837P EDI payload
+- `GET /.well-known/smart-configuration` & `POST /api/fhir/smart/validate` — SMART on FHIR v2 OAuth2/PKCE discovery & check
 - `GET /api/benchmark` & `GET /api/health`
 
 ## Built on

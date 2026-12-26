@@ -28,7 +28,9 @@ from src.eval_runner import EvalRunner
 from src.fhir_exporter import FHIRExporter
 from src.ocr_engine import OCRExtractionEngine
 from src.schema import ReferralV1
+from src.smart_fhir import SMARTConfigValidator, default_smart_configuration
 from src.synth_generator import SyntheticFaxGenerator
+from src.x12_validator import X12Exporter, X12Validator
 
 app = FastAPI(
     title="Intake AI — Clinical Document Processing & Review Service",
@@ -582,6 +584,46 @@ def export_fhir(referral_id: str):
         "validation_errors": errors,
         "bundle": bundle,
     }
+
+
+class X12ValidateRequest(BaseModel):
+    payload: str = Field(..., min_length=1, description="Raw X12 270, 271, or 837 EDI payload")
+
+
+@app.post("/api/x12/validate")
+def validate_x12_payload(req: X12ValidateRequest):
+    """Deterministically validates X12 270/271 eligibility or 837 claim payloads."""
+    return X12Validator.validate(req.payload).to_dict()
+
+
+@app.get("/api/referrals/{referral_id}/x12")
+def export_x12(referral_id: str, tx: str = "837"):
+    """Exports a referral as HIPAA X12 837P claim or 270 eligibility inquiry and validates it."""
+    if referral_id not in REFERRAL_CACHE:
+        raise HTTPException(status_code=404, detail=f"Referral '{referral_id}' not found.")
+    if tx not in ("837", "270"):
+        raise HTTPException(status_code=400, detail="Query parameter 'tx' must be '837' or '270'.")
+
+    m: ReferralV1 = REFERRAL_CACHE[referral_id]["model"]
+    edi = X12Exporter.to_x12_837p(m) if tx == "837" else X12Exporter.to_x12_270(m)
+    report = X12Validator.validate(edi).to_dict()
+    return {
+        "transaction_type": tx,
+        "edi": edi,
+        **report,
+    }
+
+
+@app.get("/.well-known/smart-configuration")
+def get_smart_configuration():
+    """SMART App Launch v2 OAuth2/PKCE capability metadata."""
+    return default_smart_configuration()
+
+
+@app.post("/api/fhir/smart/validate")
+def validate_smart_configuration(config: Dict[str, Any]):
+    """Validates a SMART on FHIR configuration payload for HTTPS, PKCE S256, and scopes."""
+    return SMARTConfigValidator.validate(config)
 
 
 @app.get("/api/benchmark")
